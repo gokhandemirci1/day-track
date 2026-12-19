@@ -1,15 +1,13 @@
 "use client";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { db, type Anchor, type Block, type Day, type Kind, type Layer, type Status, type Task } from "@/lib/db";
-import { KINDS, LAYERS, addDays, calcScore, dur, ensureDayCompat, plan, todayStr, uid, weekStart } from "@/lib/ui";
-import { applyAnchor, exportJson, importJson, loadDemo, placeTask, resetAll } from "@/lib/actions";
+import { db, type Anchor, type Block, type Day, type Layer, type Task } from "@/lib/db";
+import { LAYERS, addDays, calcScore, dur, ensureDayCompat, plan, todayStr, uid, weekStart } from "@/lib/ui";
+import { addWork, applyAnchor, exportJson, importJson, loadDemo, resetAll } from "@/lib/actions";
 import ErrorBoundary from "./ErrorBoundary";
 
 type View = "today" | "week" | "settings";
 const DOW = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];
-const NEXT: Record<Status, Status> = { todo: "in_progress", in_progress: "done", done: "todo", rolled: "todo" };
-const STATUS_TR: Record<Status, string> = { todo: "Bekliyor", in_progress: "Sürüyor", done: "Bitti", rolled: "Devredildi" };
 const trDate = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("tr-TR", { weekday: "long", day: "numeric", month: "long" });
 const DURS = [15, 30, 45, 60, 90];
 const VIEWS: [View, string, string][] = [["today", "Bugün", "Bugün"], ["week", "Hafta", "Hafta"], ["settings", "Ayarlar", "Şablonlar ve Ayarlar"]];
@@ -26,7 +24,7 @@ export default function App() {
     navigator.storage?.persist?.();
   }, []);
   useEffect(() => {
-    const keys: Record<string, string> = { n: "new-task", b: "new-block", p: "park-input" };
+    const keys: Record<string, string> = { n: "new-block", b: "new-block", p: "park-input" };
     const h = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -67,7 +65,7 @@ export default function App() {
         <footer className="mt-6 hidden border-t border-line px-4 py-8 text-sm text-mute sm:block sm:px-6">
           <div className="mx-auto max-w-app">
             <p className="font-serif text-xl text-fg">Day Track</p>
-            <p className="mt-2 max-w-xl">Kısayollar: n yeni görev, b yeni blok, p park listesine at. Veriler yalnızca bu tarayıcıda saklanır.</p>
+            <p className="mt-2 max-w-xl">Kısayollar: n biten işi yaz, p park listesine at. Veriler yalnızca bu tarayıcıda saklanır.</p>
           </div>
         </footer>
         <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-paper pb-[env(safe-area-inset-bottom)] sm:hidden" aria-label="Görünümler">
@@ -114,8 +112,8 @@ function Capacity({ day, blocks }: { day: Day; blocks: Block[] }) {
         <div className={`h-full ${col}`} style={{ width: `${p.usedPct}%` }} />
         <div className="absolute inset-y-0 right-0 border-l border-dashed border-fg/40" style={{ width: `${day.bufferTargetPct}%` }} title="Tampon bölgesi" />
       </div>
-      <p className="mt-3 text-sm leading-relaxed">{p.planned} dk planlı / {p.cap} dk net kapasite. Tampon: <b>%{Math.max(0, p.bufferPct)}</b> (hedef %{day.bufferTargetPct})</p>
-      {p.state === "over" && <p role="alert" className="mt-1 text-sm text-bad">Aşırı yüklenme: {p.planned - p.cap} dk fazla. Bir bloğu ertele veya sil.</p>}
+      <p className="mt-3 text-sm leading-relaxed">{p.planned} dk yazıldı / {p.cap} dk net kapasite. Tampon: <b>%{Math.max(0, p.bufferPct)}</b> (hedef %{day.bufferTargetPct})</p>
+      {p.state === "over" && <p role="alert" className="mt-1 text-sm text-bad">Aşırı yüklenme: {p.planned - p.cap} dk fazla. Bir işi ertele veya sil.</p>}
       {p.state === "tight" && <p role="alert" className="mt-1 text-sm text-rec">Tampon hedefin altında. Beklenmedik işler için boşluk bırak.</p>}
     </div>
   );
@@ -123,33 +121,24 @@ function Capacity({ day, blocks }: { day: Day; blocks: Block[] }) {
 
 function Today({ date }: { date: string }) {
   const day = useLiveQuery(() => db.days.get(date), [date]);
-  const tasks = useLiveQuery(() => db.tasks.where("date").equals(date).sortBy("order"), [date]) ?? [];
   const blocks = useLiveQuery(() => db.blocks.where("date").equals(date).toArray(), [date]) ?? [];
   const anchors = useLiveQuery(() => db.anchors.toArray(), []) ?? [];
   const parked = useLiveQuery(() => db.tasks.where("kind").equals("parked").filter((t) => t.status !== "done").toArray(), []) ?? [];
   const [err, setErr] = useState("");
-  useEffect(() => { ensureDayCompat(date); setErr(""); }, [date]);
+  const [mode, setMode] = useState<"task" | "anchor">("task");
+  useEffect(() => { ensureDayCompat(date); setErr(""); setMode("task"); }, [date]);
   if (!day) return <p className="text-mute">Yükleniyor…</p>;
   const tomorrow = addDays(date, 1);
-  const real = tasks.filter((t) => t.kind !== "parked");
+  const work = blocks.filter((b) => !b.isAnchor);
+  const doneAnchors = blocks.filter((b) => b.isAnchor);
 
-  async function addTask(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = e.currentTarget, f = new FormData(form);
-    const title = String(f.get("title")).trim(), kind = f.get("kind") as Kind;
-    if (!title) return setErr("Başlık boş olamaz. Bitmişlik tanımını yaz, örneğin: Sunum PDF olarak paylaşıldı.");
-    if (kind === "mit" && real.some((t) => t.kind === "mit")) return setErr("Günde yalnızca 1 MIT olabilir.");
-    if (kind === "core" && real.filter((t) => t.kind === "core").length >= 3) return setErr("En fazla 3 orta ölçekli görev eklenebilir.");
-    await placeTask(date, title, f.get("layer") as Layer, Math.max(5, Number(f.get("min")) || 30), kind);
-    setErr(""); form.reset();
-  }
-  async function addBlock(e: FormEvent<HTMLFormElement>) {
+  async function addTaskWork(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget, f = new FormData(form);
     const title = String(f.get("title")).trim(), mins = Number(f.get("min"));
-    if (!title) return setErr("Blok için başlık gerekli.");
-    if (!(mins >= 5)) return setErr("Blok süresi en az 5 dk olmalı.");
-    await db.blocks.add({ id: uid(), date, durationMinutes: Math.round(mins), title, layer: f.get("layer") as Layer, isAnchor: false, completed: false });
+    if (!title) return setErr("Bitirdiğin işi yaz. Örnek: Sunum PDF olarak paylaşıldı.");
+    if (!(mins >= 5)) return setErr("Süre en az 5 dk olmalı.");
+    await addWork(date, title, f.get("layer") as Layer, mins, true);
     setErr(""); form.reset();
   }
   async function addAnchorBlock(a: Anchor) {
@@ -165,20 +154,15 @@ function Today({ date }: { date: string }) {
     await db.tasks.add({ id: uid(), date, title, kind: "parked", layer: "coordination", estimatedMinutes: 15, status: "todo", order: Date.now() });
     form.reset();
   }
-  async function delTask(t: Task) {
+  async function finishParked(t: Task) {
+    await addWork(date, t.title, t.layer, t.estimatedMinutes || 15, true);
     await db.tasks.delete(t.id);
-    if (t.kind === "mit") await db.days.update(date, { mitTaskId: undefined });
-  }
-  async function toMit(t: Task) {
-    if (real.some((x) => x.kind === "mit")) return setErr("Bugünün MIT slotu dolu.");
-    await db.tasks.update(t.id, { date, kind: "mit" }); await db.days.update(date, { mitTaskId: t.id });
   }
   async function postpone(b: Block) { await db.blocks.add({ ...b, id: uid(), date: tomorrow, completed: false }); await db.blocks.delete(b.id); }
   async function setDay(patch: Partial<Day>) { await db.days.update(date, { ...patch, updatedAt: Date.now() }); }
 
-  const groups: [Kind, string][] = [["mit", "MIT: günün ana teslimatı"], ["core", "Orta ölçekli görevler (en fazla 3)"], ["ops", "Operasyonel işler"]];
   return (
-    <div className="grid gap-4 lg:grid-cols-[1.1fr_1fr] lg:gap-6">
+    <div className="grid gap-4 lg:grid-cols-[1.15fr_0.85fr] lg:gap-6">
       <div className="order-1 space-y-4">
         <Section title={trDate(date)} right={day.score !== undefined ? <span className="text-sm text-fg">Skor: {day.score}/100</span> : null}>
           <Capacity day={day} blocks={blocks} />
@@ -198,92 +182,90 @@ function Today({ date }: { date: string }) {
               <input type="number" min={20} max={30} className="inp w-20" value={day.bufferTargetPct} onChange={(e) => setDay({ bufferTargetPct: Math.min(30, Math.max(20, Number(e.target.value) || 25)) })} /></label>
           </div>
         </Section>
-        {real.length === 0 && blocks.length === 0 && (
+        {blocks.length === 0 && (
           <div className="card text-sm">
-            <p className="mb-3 leading-relaxed">Bu gün boş. Önce MIT belirle, ya da örnek bir günle uygulamayı keşfet.</p>
+            <p className="mb-3 leading-relaxed">Bu gün boş. Bitirdiğin işi yaz veya örnek bir günle uygulamayı keşfet.</p>
             <button className="btn-p w-full sm:w-auto" onClick={() => loadDemo(date)}>Örnek günü yükle</button>
           </div>
         )}
         {err && <p role="alert" className="text-sm text-bad">{err}</p>}
-        <Section title="Görevler">
-          <form onSubmit={addTask} className="mb-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-            <input id="new-task" name="title" className="inp sm:min-w-48 sm:flex-1" placeholder="Ne bitmiş olacak?" aria-label="Görev başlığı" enterKeyHint="done" />
-            <div className="grid grid-cols-2 gap-2 sm:contents">
-              <select name="kind" className="inp" aria-label="Tür" defaultValue="core">{(["mit", "core", "ops"] as Kind[]).map((k) => <option key={k} value={k}>{KINDS[k]}</option>)}</select>
-              <LayerSel name="layer" />
+        <Section title="İş blokları">
+          <p className="mb-4 text-sm leading-relaxed text-mute">Bitirdiğin işi buraya yaz. Görev serbest metin, çapa şablon listesinden seçilir.</p>
+          <div className="mb-4 grid grid-cols-2 gap-2">
+            <button type="button" className={mode === "task" ? "btn-p" : "btn"} onClick={() => setMode("task")}>Görev</button>
+            <button type="button" className={mode === "anchor" ? "btn-p" : "btn"} onClick={() => setMode("anchor")}>Çapa</button>
+          </div>
+          {mode === "task" ? (
+            <form onSubmit={addTaskWork} className="mb-5 flex flex-col gap-2">
+              <input id="new-block" name="title" className="inp w-full" placeholder="Bitirdiğim iş: örn. Teklif maili gönderildi" aria-label="Bitirdiğim iş" enterKeyHint="done" />
+              <div className="grid grid-cols-2 gap-2 sm:flex">
+                <LayerSel name="layer" />
+                <input id="block-min" name="min" type="number" inputMode="numeric" min={5} step={5} defaultValue={30} className="inp sm:w-24" aria-label="Süre (dk)" />
+              </div>
+              <DurChips target="block-min" />
+              <button className="btn-p w-full sm:w-auto">İşi kaydet</button>
+            </form>
+          ) : (
+            <div className="mb-5">
+              {anchors.length === 0 ? <p className="text-sm text-mute">Şablon yok. Ayarlar’dan çapa şablonu ekle, sonra buradan seç.</p> : (
+                <ul className="space-y-2">{anchors.map((a) => {
+                  const added = blocks.some((b) => b.isAnchor && b.title === a.title);
+                  return (
+                    <li key={a.id}>
+                      <button type="button" className={`flex min-h-12 w-full items-center justify-between gap-3 border px-3 py-2 text-left text-sm ${added ? "border-line bg-wash text-mute" : "border-line hover:bg-wash"}`} disabled={added || !a.active} onClick={() => addAnchorBlock(a)}>
+                        <span className="min-w-0 break-words">{a.title}<span className="text-mute">, {a.durationMinutes} dk</span>{!a.active ? " · pasif" : ""}</span>
+                        <span className="shrink-0 text-xs">{added ? "Yazıldı" : "Seç"}</span>
+                      </button>
+                    </li>);
+                })}</ul>)}
             </div>
-            <div className="flex gap-2 sm:contents">
-              <input id="task-min" name="min" type="number" inputMode="numeric" min={5} step={5} defaultValue={30} className="inp w-24" aria-label="Tahmini dakika" />
-              <button className="btn-p flex-1 sm:flex-none">Ekle</button>
-            </div>
-            <DurChips target="task-min" />
-          </form>
-          {groups.map(([k, label]) => {
-            const list = real.filter((t) => t.kind === k);
-            return (
-              <div key={k} className="mb-4">
-                <h3 className="mb-1 text-[11px] uppercase tracking-[0.16em] text-mute">{label}</h3>
-                {list.length === 0 ? <p className="text-sm text-mute">Henüz yok.</p> : (
-                  <ul>{list.map((t) => (
-                    <li key={t.id} className="row">
+          )}
+          {blocks.length === 0 ? <p className="text-sm text-mute">Henüz yazılmış iş yok.</p> : (
+            <div className="space-y-4">
+              <div>
+                <h3 className="mb-1 text-[11px] uppercase tracking-[0.16em] text-mute">Görevler</h3>
+                {work.length === 0 ? <p className="text-sm text-mute">Henüz yok.</p> : (
+                  <ul>{work.map((b) => (
+                    <li key={b.id} className="row">
                       <div className="flex items-start gap-2">
-                        <button className="btn shrink-0 px-2 text-xs" onClick={() => db.tasks.update(t.id, { status: NEXT[t.status] })} aria-label={`Durum: ${STATUS_TR[t.status]}. Değiştir`}>{STATUS_TR[t.status]}</button>
-                        <span className={`min-w-0 flex-1 break-words pt-2 ${t.status === "done" ? "text-mute line-through" : ""}`}>{t.title}</span>
+                        <label className="flex min-h-11 items-center">
+                          <input type="checkbox" checked={b.completed} aria-label="Tamamlandı" onChange={(e) => db.blocks.update(b.id, { completed: e.target.checked })} />
+                        </label>
+                        <span className={`min-w-0 flex-1 break-words pt-2 ${b.completed ? "text-mute line-through" : ""}`}>{b.title}{dur(b) === 0 ? " – süre geçersiz" : ""}</span>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 sm:contents">
-                        <span className={`text-xs ${LAYERS[t.layer].cls}`}>{LAYERS[t.layer].label}</span>
-                        <span className="text-xs text-mute">{t.estimatedMinutes} dk</span>
-                        <button className="btn ml-auto px-2 text-xs sm:ml-0" aria-label="Görevi sil" onClick={() => delTask(t)}>Sil</button>
+                        <input type="number" min={5} step={5} className="inp w-24 py-1" value={b.durationMinutes} aria-label="Süre (dk)" onChange={(e) => { const n = Number(e.target.value); if (n >= 5) db.blocks.update(b.id, { durationMinutes: Math.round(n) }); }} />
+                        <span className="text-xs text-mute">dk</span>
+                        <span className={`text-xs ${LAYERS[b.layer].cls}`}>{LAYERS[b.layer].label}</span>
+                        <button className="btn px-2 text-xs" onClick={() => postpone(b)}>Ertele</button>
+                        <button className="btn px-2 text-xs" aria-label="İşi sil" onClick={() => db.blocks.delete(b.id)}>Sil</button>
                       </div>
                     </li>))}</ul>)}
-              </div>);
-          })}
+              </div>
+              <div>
+                <h3 className="mb-1 text-[11px] uppercase tracking-[0.16em] text-mute">Çapalar</h3>
+                {doneAnchors.length === 0 ? <p className="text-sm text-mute">Henüz yok.</p> : (
+                  <ul>{doneAnchors.map((b) => (
+                    <li key={b.id} className="row border-dashed">
+                      <div className="flex items-start gap-2">
+                        <label className="flex min-h-11 items-center">
+                          <input type="checkbox" checked={b.completed} aria-label="Tamamlandı" onChange={(e) => db.blocks.update(b.id, { completed: e.target.checked })} />
+                        </label>
+                        <span className={`min-w-0 flex-1 break-words pt-2 ${b.completed ? "text-mute line-through" : ""}`}>{b.title}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 sm:contents">
+                        <span className="text-xs text-mute">{b.durationMinutes} dk</span>
+                        <span className={`text-xs ${LAYERS[b.layer].cls}`}>{LAYERS[b.layer].label}</span>
+                        <button className="btn px-2 text-xs" aria-label="Çapayı sil" onClick={() => db.blocks.delete(b.id)}>Sil</button>
+                      </div>
+                    </li>))}</ul>)}
+              </div>
+            </div>
+          )}
+          <p className="mt-3 text-xs leading-relaxed text-mute">Çapalar kapasiteye dahil edilmez. Görev süreleri günün yazılan iş toplamını oluşturur.</p>
         </Section>
       </div>
       <div className="order-2 space-y-4">
-        <Section title="İş blokları">
-          <form onSubmit={addBlock} className="mb-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-            <input id="new-block" name="title" className="inp sm:min-w-40 sm:flex-1" placeholder="İş adı" aria-label="Blok başlığı" enterKeyHint="done" />
-            <LayerSel name="layer" />
-            <div className="flex gap-2 sm:contents">
-              <input id="block-min" name="min" type="number" inputMode="numeric" min={5} step={5} defaultValue={30} className="inp w-24" aria-label="Süre (dk)" />
-              <button className="btn-p flex-1 sm:flex-none">Ekle</button>
-            </div>
-            <DurChips target="block-min" />
-          </form>
-          <div className="mb-5">
-            <h3 className="mb-2 text-[11px] uppercase tracking-[0.16em] text-mute">Şablonlardan çapa ekle</h3>
-            {anchors.length === 0 ? <p className="text-sm text-mute">Şablon yok. Ayarlar’dan çapa şablonu ekle, sonra buradan seç.</p> : (
-              <ul className="space-y-2">{anchors.map((a) => {
-                const added = blocks.some((b) => b.isAnchor && b.title === a.title);
-                return (
-                  <li key={a.id}>
-                    <button type="button" className={`flex min-h-12 w-full items-center justify-between gap-3 border px-3 py-2 text-left text-sm ${added ? "border-line bg-wash text-mute" : "border-line hover:bg-wash"}`} disabled={added || !a.active} onClick={() => addAnchorBlock(a)}>
-                      <span className="min-w-0 break-words">{a.title}<span className="text-mute">, {a.durationMinutes} dk</span>{!a.active ? " · pasif" : ""}</span>
-                      <span className="shrink-0 text-xs">{added ? "Eklendi" : "Ekle"}</span>
-                    </button>
-                  </li>);
-              })}</ul>)}
-          </div>
-          {blocks.length === 0 ? <p className="text-sm text-mute">Blok yok. İş ekle veya şablon listesinden çapa seç.</p> : (
-            <ul>{blocks.map((b) => (
-              <li key={b.id} className={`row ${b.isAnchor ? "border-dashed" : ""}`}>
-                <div className="flex items-start gap-2">
-                  <label className="flex min-h-11 items-center">
-                    <input type="checkbox" checked={b.completed} aria-label="Tamamlandı" onChange={(e) => db.blocks.update(b.id, { completed: e.target.checked })} />
-                  </label>
-                  <span className={`min-w-0 flex-1 break-words pt-2 ${b.completed ? "text-mute line-through" : ""}`}>{b.title}{b.isAnchor ? " (çapa)" : ""}{dur(b) === 0 ? " – süre geçersiz" : ""}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 sm:contents">
-                  <input type="number" min={5} step={5} className="inp w-24 py-1" value={b.durationMinutes} aria-label="Süre (dk)" onChange={(e) => { const n = Number(e.target.value); if (n >= 5) db.blocks.update(b.id, { durationMinutes: Math.round(n) }); }} />
-                  <span className="text-xs text-mute">dk</span>
-                  <span className={`text-xs ${LAYERS[b.layer].cls}`}>{LAYERS[b.layer].label}</span>
-                  {!b.isAnchor && <button className="btn px-2 text-xs" onClick={() => postpone(b)}>Ertele</button>}
-                  <button className="btn px-2 text-xs" aria-label="Bloğu sil" onClick={() => db.blocks.delete(b.id)}>Sil</button>
-                </div>
-              </li>))}</ul>)}
-          <p className="mt-3 text-xs leading-relaxed text-mute">Şablondan eklenen çapalar iş bloklarında görünür ve net kapasiteye dahil edilmez.</p>
-        </Section>
         <Section title="Park listesi">
           <form onSubmit={park} className="mb-4 flex flex-col gap-2 sm:flex-row">
             <input id="park-input" name="t" className="inp sm:flex-1" placeholder="Aklına gelen yan iş" aria-label="Park edilecek iş" enterKeyHint="done" />
@@ -294,52 +276,49 @@ function Today({ date }: { date: string }) {
               <li key={t.id} className="row">
                 <span className="min-w-0 flex-1 break-words">{t.title}</span>
                 <div className="flex flex-wrap gap-2 sm:contents">
-                  <button className="btn px-2 text-xs" onClick={() => db.tasks.update(t.id, { date: tomorrow, kind: "ops" })}>Yarına</button>
-                  <button className="btn px-2 text-xs" onClick={() => toMit(t)}>MIT yap</button>
+                  <button className="btn px-2 text-xs" onClick={() => finishParked(t)}>İşe yaz</button>
+                  <button className="btn px-2 text-xs" onClick={async () => { await addWork(tomorrow, t.title, t.layer, t.estimatedMinutes || 15, false); await db.tasks.delete(t.id); }}>Yarına</button>
                   <button className="btn px-2 text-xs" aria-label="Sil" onClick={() => db.tasks.delete(t.id)}>Sil</button>
                 </div>
               </li>))}</ul>)}
         </Section>
-      </div>
-      <div className="order-3 lg:col-start-1">
-        <Shutdown day={day} tasks={real} blocks={blocks} date={date} />
+        <Shutdown day={day} blocks={blocks} date={date} />
       </div>
     </div>
   );
 }
 
-function Shutdown({ day, tasks, blocks, date }: { day: Day; tasks: Task[]; blocks: Block[]; date: string }) {
+function Shutdown({ day, blocks, date }: { day: Day; blocks: Block[]; date: string }) {
   const [note, setNote] = useState(day.shutdownNote ?? "");
   const [msg, setMsg] = useState("");
-  const score = calcScore(day, tasks, blocks);
+  const score = calcScore(day, [], blocks);
   async function close(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget, f = new FormData(form), next = addDays(date, 1);
     const tops = ["t1", "t2", "t3"].map((k) => String(f.get(k)).trim()).filter(Boolean);
-    for (const [i, title] of tops.entries()) await placeTask(next, title, "deep_work", 45, i === 0 ? "mit" : "core");
+    for (const title of tops) await addWork(next, title, "deep_work", 45, false);
     let rolled = 0;
     if (f.get("roll")) {
-      for (const t of tasks.filter((x) => x.status === "todo" || x.status === "in_progress")) {
-        await db.tasks.update(t.id, { status: "rolled" });
-        await placeTask(next, t.title, t.layer, t.estimatedMinutes, t.kind === "ops" ? "ops" : "core"); rolled++;
+      for (const b of blocks.filter((x) => !x.isAnchor && !x.completed)) {
+        await addWork(next, b.title, b.layer, b.durationMinutes, false); rolled++;
       }
     }
     await db.days.update(date, { shutdownNote: note, score, updatedAt: Date.now() });
-    setMsg(`Gün kapandı. Skor ${score}/100. Yarına ${tops.length} ilk iş${rolled ? ` ve ${rolled} devredilen görev` : ""} aktarıldı.`);
+    setMsg(`Gün kapandı. Skor ${score}/100. Yarına ${tops.length} ilk iş${rolled ? ` ve ${rolled} bitmeyen iş` : ""} aktarıldı.`);
     form.reset();
   }
-  const mit = tasks.find((t) => t.kind === "mit");
+  const work = blocks.filter((b) => !b.isAnchor);
   return (
     <Section title="Kapanış ritüeli" right={<span className="text-sm text-mute">Anlık skor: {score}/100</span>}>
       <ul className="mb-4 space-y-1 text-sm text-mute">
-        <li>{mit ? (mit.status === "done" ? "MIT tamamlandı (+50)" : "MIT henüz bitmedi") : "Bugün için MIT belirlenmedi"}</li>
-        <li>{plan(day, blocks).state === "ok" ? "Tampon korundu (+20)" : "Tampon korunamadı"}</li>
+        <li>{work.length ? `${work.filter((b) => b.completed).length}/${work.length} iş yazıldı` : "Bugün henüz iş yazılmadı"}</li>
+        <li>{plan(day, blocks).state === "ok" ? "Tampon korundu (+40)" : "Tampon korunamadı"}</li>
       </ul>
       <form onSubmit={close} className="space-y-2">
         <textarea className="inp w-full" rows={3} placeholder="Bugünden kısa not" aria-label="Kapanış notu" value={note} onChange={(e) => setNote(e.target.value)} />
         <p className="pt-1 text-sm">Yarının ilk 3 işi</p>
-        {[1, 2, 3].map((i) => <input key={i} name={`t${i}`} className="inp w-full" placeholder={i === 1 ? "1. iş (yarının MIT adayı)" : `${i}. iş`} aria-label={`Yarının ${i}. işi`} />)}
-        <label className="flex min-h-12 items-center gap-2 text-sm"><input type="checkbox" name="roll" /> Bitmeyen görevleri yarına devret</label>
+        {[1, 2, 3].map((i) => <input key={i} name={`t${i}`} className="inp w-full" placeholder={`${i}. iş`} aria-label={`Yarının ${i}. işi`} />)}
+        <label className="flex min-h-12 items-center gap-2 text-sm"><input type="checkbox" name="roll" /> Bitmeyen işleri yarına aktar</label>
         <button className="btn-p w-full sm:w-auto">Günü kapat ve yarına aktar</button>
         {msg && <p role="status" className="text-sm text-fg">{msg}</p>}
       </form>
@@ -365,11 +344,11 @@ function Week({ date, open }: { date: string; open: (d: string) => void }) {
             <button className="flex w-full flex-col gap-2 py-3 text-left hover:bg-wash sm:flex-row sm:items-center sm:gap-3 sm:px-1" onClick={() => open(d)}>
               <span className="text-sm sm:w-28">{DOW[new Date(d + "T00:00:00").getDay()]} {d.slice(8)}.{d.slice(5, 7)}</span>
               <span className="h-2 flex-1 overflow-hidden bg-wash"><span className={`block h-full ${col}`} style={{ width: `${p.usedPct}%` }} /></span>
-              <span className="text-xs text-mute sm:w-44 sm:text-right">{p.planned}/{p.cap} dk, tampon %{Math.max(0, p.bufferPct)}{row?.score !== undefined ? `, skor ${row.score}` : ""}</span>
+              <span className="text-xs text-mute sm:w-44 sm:text-right">{p.planned}/{p.cap} dk yazıldı, tampon %{Math.max(0, p.bufferPct)}{row?.score !== undefined ? `, skor ${row.score}` : ""}</span>
             </button>
           </li>);
       })}</ul>
-      <p className="mt-4 text-sm">Hafta toplamı: {tp} dk planlı / {tc} dk kapasite ({Math.round((tp / Math.max(1, tc)) * 100)}%)</p>
+      <p className="mt-4 text-sm">Hafta toplamı: {tp} dk yazıldı / {tc} dk kapasite ({Math.round((tp / Math.max(1, tc)) * 100)}%)</p>
     </Section>
   );
 }

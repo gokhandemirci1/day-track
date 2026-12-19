@@ -41,6 +41,22 @@ class DayOSDB extends Dexie {
         delete a.endTime;
       });
     });
+    this.version(3).stores({
+      days: "date",
+      tasks: "id, date, kind, status, [date+kind]",
+      blocks: "id, date, taskId",
+      anchors: "id, active",
+    }).upgrade(async (tx) => {
+      const tasks = await tx.table("tasks").toArray() as Task[];
+      const blocks = await tx.table("blocks").toArray() as Block[];
+      const add: Block[] = [];
+      for (const t of tasks) {
+        if (t.kind === "parked") continue;
+        if (blocks.some((b) => b.taskId === t.id || (b.date === t.date && b.title === t.title && !b.isAnchor))) continue;
+        add.push({ id: t.id, date: t.date, durationMinutes: Math.max(5, t.estimatedMinutes || 30), title: t.title, layer: t.layer, isAnchor: false, taskId: t.id, completed: t.status === "done" });
+      }
+      if (add.length) await tx.table("blocks").bulkAdd(add);
+    });
   }
 }
 export const db = new DayOSDB();

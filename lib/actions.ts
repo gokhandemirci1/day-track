@@ -1,6 +1,6 @@
 import { db, type Anchor, type Block, type Day, type Kind, type Layer, type Task } from "./db";
 import { DEFAULT_DAY, uid } from "./plan";
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 export async function ensureDay(date: string) {
   if (!(await db.days.get(date))) await db.days.put({ ...DEFAULT_DAY, date, updatedAt: Date.now() });
 }
@@ -16,11 +16,17 @@ export async function placeTask(date: string, title: string, layer: Layer, mins:
   if (kind === "mit") await db.days.update(date, { mitTaskId: t.id, updatedAt: Date.now() });
   return t;
 }
+export async function addWork(date: string, title: string, layer: Layer, mins: number, completed = true) {
+  await ensureDay(date);
+  const b: Block = { id: uid(), date, durationMinutes: Math.max(5, Math.round(mins)), title, layer, isAnchor: false, completed };
+  await db.blocks.add(b);
+  return b;
+}
 export async function applyAnchor(date: string, anchor: Anchor) {
   await ensureDay(date);
   const have = await db.blocks.where("date").equals(date).toArray();
   if (have.some((b) => b.isAnchor && b.title === anchor.title)) return false;
-  await db.blocks.add({ id: uid(), date, durationMinutes: anchor.durationMinutes, title: anchor.title, layer: anchor.layer, isAnchor: true, completed: false });
+  await db.blocks.add({ id: uid(), date, durationMinutes: anchor.durationMinutes, title: anchor.title, layer: anchor.layer, isAnchor: true, completed: true });
   return true;
 }
 export async function applyAnchors(date: string) {
@@ -63,7 +69,7 @@ export async function importJson(text: string) {
   let j: R;
   try { j = JSON.parse(text) as R; } catch { throw new Error("Dosya geçerli bir JSON değil."); }
   if (!j || (j.app !== "day-track" && j.app !== "day-os")) throw new Error("Bu dosya Day Track yedeği değil.");
-  if (j.schemaVersion !== 1 && j.schemaVersion !== SCHEMA_VERSION) throw new Error(`Desteklenmeyen şema sürümü: ${String(j.schemaVersion)} (beklenen ${SCHEMA_VERSION}).`);
+  if (![1, 2, SCHEMA_VERSION].includes(Number(j.schemaVersion))) throw new Error(`Desteklenmeyen şema sürümü: ${String(j.schemaVersion)} (beklenen ${SCHEMA_VERSION}).`);
   for (const k of Object.keys(CHECKS)) {
     const list = j[k];
     if (!Array.isArray(list)) throw new Error(`"${k}" listesi eksik.`);
@@ -72,9 +78,15 @@ export async function importJson(text: string) {
   }
   const blocks = (j.blocks as R[]).map(normalizeBlock);
   const anchors = (j.anchors as R[]).map(normalizeAnchor);
+  const tasks = j.tasks as Task[];
+  for (const t of tasks) {
+    if (t.kind === "parked") continue;
+    if (blocks.some((b) => b.taskId === t.id || (b.date === t.date && b.title === t.title && !b.isAnchor))) continue;
+    blocks.push({ id: t.id, date: t.date, durationMinutes: Math.max(5, t.estimatedMinutes || 30), title: t.title, layer: t.layer, isAnchor: false, taskId: t.id, completed: t.status === "done" });
+  }
   await db.transaction("rw", db.days, db.tasks, db.blocks, db.anchors, async () => {
     await Promise.all([db.days.clear(), db.tasks.clear(), db.blocks.clear(), db.anchors.clear()]);
-    await db.days.bulkAdd(j.days as Day[]); await db.tasks.bulkAdd(j.tasks as Task[]);
+    await db.days.bulkAdd(j.days as Day[]); await db.tasks.bulkAdd(tasks);
     await db.blocks.bulkAdd(blocks); await db.anchors.bulkAdd(anchors);
   });
 }
@@ -88,11 +100,6 @@ export async function loadDemo(date: string) {
   }
   await ensureDay(date);
   await db.days.update(date, { capacityMinutes: 360, bufferTargetPct: 25 });
-  const mit = await placeTask(date, "Teklif dosyası müşteriye gönderildi", "deep_work", 120, "mit");
-  await placeTask(date, "Haftalık rapor taslağı hazır", "coordination", 45, "core");
-  await placeTask(date, "Mimari kararlar belgesi güncellendi", "deep_work", 60, "core");
-  await placeTask(date, "Fatura ve e-postalar işlendi", "coordination", 30, "ops");
-  const b = (durationMinutes: number, title: string, layer: Layer, taskId?: string): Block => ({ id: uid(), date, durationMinutes, title, layer, isAnchor: false, taskId, completed: false });
-  await db.blocks.bulkAdd([b(90, "MIT: Teklif dosyası", "deep_work", mit.id), b(45, "Haftalık rapor", "coordination"), b(90, "Derin odak: mimari belge", "deep_work"), b(30, "Yazışmalar", "coordination")]);
-  await applyAnchors(date);
+  const b = (durationMinutes: number, title: string, layer: Layer): Block => ({ id: uid(), date, durationMinutes, title, layer, isAnchor: false, completed: true });
+  await db.blocks.bulkAdd([b(90, "Teklif dosyası müşteriye gönderildi", "deep_work"), b(45, "Haftalık rapor taslağı hazır", "coordination"), b(90, "Mimari kararlar belgesi güncellendi", "deep_work"), b(30, "Fatura ve e-postalar işlendi", "coordination")]);
 }

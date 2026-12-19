@@ -19,14 +19,10 @@ export function plan(d: Pick<Day, "capacityMinutes" | "bufferTargetPct">, blocks
   const state: "over" | "tight" | "ok" = planned > cap ? "over" : bufferPct < d.bufferTargetPct ? "tight" : "ok";
   return { planned, cap, bufferPct, state, usedPct: Math.min(100, (planned / cap) * 100) };
 }
-// Skor: MIT 50 + tampon korundu 20 + orta/operasyonel görev oranı 20 + tamamlanan blok oranı 10
-export function calcScore(d: Day, tasks: Task[], blocks: Block[]) {
-  const mit = tasks.find((t) => t.kind === "mit");
-  const rest = tasks.filter((t) => t.kind === "core" || t.kind === "ops");
+// Skor: tampon korundu 40 + yazılan işlerin tamamlanma oranı 60
+export function calcScore(d: Day, _tasks: Task[], blocks: Block[]) {
   const work = blocks.filter((b) => !b.isAnchor);
-  const mitPts = mit?.status === "done" ? 50 : 0;
-  const bufPts = work.length && plan(d, blocks).state === "ok" ? 20 : 0;
-  const restPts = rest.length ? (rest.filter((t) => t.status === "done").length / rest.length) * 20 : 0;
-  const blkPts = work.length ? (work.filter((b) => b.completed).length / work.length) * 10 : 0;
-  return Math.round(mitPts + bufPts + restPts + blkPts);
+  const bufPts = work.length && plan(d, blocks).state === "ok" ? 40 : 0;
+  const donePts = work.length ? (work.filter((b) => b.completed).length / work.length) * 60 : 0;
+  return Math.round(bufPts + donePts);
 }

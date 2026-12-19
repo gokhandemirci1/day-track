@@ -11,6 +11,8 @@ const DOW = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];
 const NEXT: Record<Status, Status> = { todo: "in_progress", in_progress: "done", done: "todo", rolled: "todo" };
 const STATUS_TR: Record<Status, string> = { todo: "Bekliyor", in_progress: "Sürüyor", done: "Bitti", rolled: "Devredildi" };
 const trDate = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("tr-TR", { weekday: "long", day: "numeric", month: "long" });
+const DURS = [15, 30, 45, 60, 90];
+const VIEWS: [View, string, string][] = [["today", "Bugün", "Bugün"], ["week", "Hafta", "Hafta"], ["settings", "Ayarlar", "Şablonlar ve Ayarlar"]];
 
 export default function App() {
   const [date, setDate] = useState<string | null>(null);
@@ -38,21 +40,21 @@ export default function App() {
   return (
     <ErrorBoundary>
       <div className="flex min-h-screen flex-col">
-        <div className="mx-auto w-full max-w-app flex-1 px-4 py-5 sm:px-6 sm:py-8">
-          <header className="mb-8 border-b border-line pb-5">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="mx-auto w-full max-w-app flex-1 px-4 pb-28 pt-4 sm:px-6 sm:pb-8 sm:pt-8">
+          <header className="sticky top-0 z-10 -mx-4 mb-5 border-b border-line bg-cream/95 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur sm:static sm:mx-0 sm:mb-8 sm:bg-transparent sm:px-0 sm:pb-5 sm:pt-0 sm:backdrop-blur-none">
+            <div className="flex items-center justify-between gap-3">
               <div>
-                <p className="text-[11px] uppercase tracking-[0.18em] text-mute">Gün planlayıcı</p>
-                <h1 className="font-serif text-3xl font-normal sm:text-4xl">Day Track</h1>
+                <p className="hidden text-[11px] uppercase tracking-[0.18em] text-mute sm:block">Gün planlayıcı</p>
+                <h1 className="font-serif text-2xl font-normal sm:text-4xl">Day Track</h1>
               </div>
               <div className="flex items-center gap-2">
-                <button className="btn min-w-11 px-3" aria-label="Önceki gün" onClick={() => setDate(addDays(date, -1))}>‹</button>
-                <button className="btn flex-1 sm:flex-none" onClick={() => setDate(todayStr())}>Bugün</button>
-                <button className="btn min-w-11 px-3" aria-label="Sonraki gün" onClick={() => setDate(addDays(date, 1))}>›</button>
+                <button className="btn min-w-12 px-3" aria-label="Önceki gün" onClick={() => setDate(addDays(date, -1))}>‹</button>
+                <button className="btn px-3" onClick={() => setDate(todayStr())}>Bugün</button>
+                <button className="btn min-w-12 px-3" aria-label="Sonraki gün" onClick={() => setDate(addDays(date, 1))}>›</button>
               </div>
             </div>
-            <nav className="mt-5 flex flex-wrap gap-x-5 gap-y-1" aria-label="Görünümler">
-              {([["today", "Bugün"], ["week", "Hafta"], ["settings", "Şablonlar ve Ayarlar"]] as [View, string][]).map(([v, l]) => (
+            <nav className="mt-4 hidden flex-wrap gap-x-5 gap-y-1 sm:flex" aria-label="Görünümler">
+              {VIEWS.map(([v, , l]) => (
                 <button key={v} className={`min-h-11 border-b text-xs uppercase tracking-[0.16em] ${view === v ? "border-fg text-fg" : "border-transparent text-mute hover:text-fg"}`} aria-current={view === v} onClick={() => setView(v)}>{l}</button>
               ))}
             </nav>
@@ -62,12 +64,19 @@ export default function App() {
           {view === "week" && <Week date={date} open={(d) => { setDate(d); setView("today"); }} />}
           {view === "settings" && <Settings date={date} />}
         </div>
-        <footer className="mt-10 border-t border-line px-4 py-8 text-sm text-mute sm:px-6">
+        <footer className="mt-6 hidden border-t border-line px-4 py-8 text-sm text-mute sm:block sm:px-6">
           <div className="mx-auto max-w-app">
             <p className="font-serif text-xl text-fg">Day Track</p>
             <p className="mt-2 max-w-xl">Kısayollar: n yeni görev, b yeni blok, p park listesine at. Veriler yalnızca bu tarayıcıda saklanır.</p>
           </div>
         </footer>
+        <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-paper pb-[env(safe-area-inset-bottom)] sm:hidden" aria-label="Görünümler">
+          <div className="grid grid-cols-3">
+            {VIEWS.map(([v, short]) => (
+              <button key={v} className={`min-h-14 text-sm ${view === v ? "bg-wash font-medium text-fg" : "text-mute"}`} aria-current={view === v} onClick={() => setView(v)}>{short}</button>
+            ))}
+          </div>
+        </nav>
       </div>
     </ErrorBoundary>
   );
@@ -86,6 +95,15 @@ function Section({ title, children, right }: { title: string; children: ReactNod
 }
 function LayerSel({ name, defaultValue = "deep_work" }: { name: string; defaultValue?: Layer }) {
   return (<select name={name} defaultValue={defaultValue} className="inp" aria-label="Bilişsel katman">{(Object.keys(LAYERS) as Layer[]).map((l) => <option key={l} value={l}>{LAYERS[l].label}</option>)}</select>);
+}
+function DurChips({ target }: { target: string }) {
+  return (
+    <div className="flex flex-wrap gap-1 sm:hidden">
+      {DURS.map((m) => (
+        <button key={m} type="button" className="chip" onClick={() => { const el = document.getElementById(target) as HTMLInputElement | null; if (el) el.value = String(m); }}>{m} dk</button>
+      ))}
+    </div>
+  );
 }
 function Capacity({ day, blocks }: { day: Day; blocks: Block[] }) {
   const p = plan(day, blocks);
@@ -154,14 +172,23 @@ function Today({ date }: { date: string }) {
   const groups: [Kind, string][] = [["mit", "MIT: günün ana teslimatı"], ["core", "Orta ölçekli görevler (en fazla 3)"], ["ops", "Operasyonel işler"]];
   return (
     <div className="grid gap-4 lg:grid-cols-[1.1fr_1fr] lg:gap-6">
-      <div className="space-y-4">
+      <div className="order-1 space-y-4">
         <Section title={trDate(date)} right={day.score !== undefined ? <span className="text-sm text-fg">Skor: {day.score}/100</span> : null}>
           <Capacity day={day} blocks={blocks} />
-          <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-            <label className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">Net kapasite (dk)
-              <input type="number" min={60} step={15} className="inp sm:w-24" value={day.capacityMinutes} onChange={(e) => setDay({ capacityMinutes: Math.max(60, Number(e.target.value) || 60) })} /></label>
-            <label className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">Tampon hedefi (%)
-              <input type="number" min={20} max={30} className="inp sm:w-20" value={day.bufferTargetPct} onChange={(e) => setDay({ bufferTargetPct: Math.min(30, Math.max(20, Number(e.target.value) || 25)) })} /></label>
+          <details className="mt-4 sm:hidden">
+            <summary className="min-h-12 cursor-pointer py-3 text-sm text-mute">Kapasite ayarları</summary>
+            <div className="grid gap-3 text-sm">
+              <label className="flex flex-col gap-1">Net kapasite (dk)
+                <input type="number" inputMode="numeric" min={60} step={15} className="inp" value={day.capacityMinutes} onChange={(e) => setDay({ capacityMinutes: Math.max(60, Number(e.target.value) || 60) })} /></label>
+              <label className="flex flex-col gap-1">Tampon hedefi (%)
+                <input type="number" inputMode="numeric" min={20} max={30} className="inp" value={day.bufferTargetPct} onChange={(e) => setDay({ bufferTargetPct: Math.min(30, Math.max(20, Number(e.target.value) || 25)) })} /></label>
+            </div>
+          </details>
+          <div className="mt-4 hidden gap-3 text-sm sm:grid sm:grid-cols-2">
+            <label className="flex items-center gap-2">Net kapasite (dk)
+              <input type="number" min={60} step={15} className="inp w-24" value={day.capacityMinutes} onChange={(e) => setDay({ capacityMinutes: Math.max(60, Number(e.target.value) || 60) })} /></label>
+            <label className="flex items-center gap-2">Tampon hedefi (%)
+              <input type="number" min={20} max={30} className="inp w-20" value={day.bufferTargetPct} onChange={(e) => setDay({ bufferTargetPct: Math.min(30, Math.max(20, Number(e.target.value) || 25)) })} /></label>
           </div>
         </Section>
         {real.length === 0 && blocks.length === 0 && (
@@ -173,11 +200,16 @@ function Today({ date }: { date: string }) {
         {err && <p role="alert" className="text-sm text-bad">{err}</p>}
         <Section title="Görevler">
           <form onSubmit={addTask} className="mb-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-            <input id="new-task" name="title" className="inp sm:min-w-48 sm:flex-1" placeholder="Bitmişlik tanımı (n)" aria-label="Görev başlığı" />
-            <select name="kind" className="inp" aria-label="Tür" defaultValue="core">{(["mit", "core", "ops"] as Kind[]).map((k) => <option key={k} value={k}>{KINDS[k]}</option>)}</select>
-            <LayerSel name="layer" />
-            <input name="min" type="number" min={5} step={5} defaultValue={30} className="inp sm:w-24" aria-label="Tahmini dakika" />
-            <button className="btn-p w-full sm:w-auto">Ekle</button>
+            <input id="new-task" name="title" className="inp sm:min-w-48 sm:flex-1" placeholder="Ne bitmiş olacak?" aria-label="Görev başlığı" enterKeyHint="done" />
+            <div className="grid grid-cols-2 gap-2 sm:contents">
+              <select name="kind" className="inp" aria-label="Tür" defaultValue="core">{(["mit", "core", "ops"] as Kind[]).map((k) => <option key={k} value={k}>{KINDS[k]}</option>)}</select>
+              <LayerSel name="layer" />
+            </div>
+            <div className="flex gap-2 sm:contents">
+              <input id="task-min" name="min" type="number" inputMode="numeric" min={5} step={5} defaultValue={30} className="inp w-24" aria-label="Tahmini dakika" />
+              <button className="btn-p flex-1 sm:flex-none">Ekle</button>
+            </div>
+            <DurChips target="task-min" />
           </form>
           {groups.map(([k, label]) => {
             const list = real.filter((t) => t.kind === k);
@@ -200,14 +232,17 @@ function Today({ date }: { date: string }) {
               </div>);
           })}
         </Section>
-        <Shutdown day={day} tasks={real} blocks={blocks} date={date} />
       </div>
-      <div className="space-y-4">
+      <div className="order-2 space-y-4">
         <Section title="İş blokları" right={<button className="btn w-full sm:w-auto" onClick={() => applyAnchors(date)}>Çapaları uygula</button>}>
           <form onSubmit={addBlock} className="mb-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-            <input id="new-block" name="title" className="inp sm:min-w-40 sm:flex-1" placeholder="Blok başlığı (b)" aria-label="Blok başlığı" />
-            <input name="min" type="number" min={5} step={5} defaultValue={30} className="inp sm:w-24" aria-label="Süre (dk)" />
-            <LayerSel name="layer" /><button className="btn-p w-full sm:w-auto">Ekle</button>
+            <input id="new-block" name="title" className="inp sm:min-w-40 sm:flex-1" placeholder="İş adı" aria-label="Blok başlığı" enterKeyHint="done" />
+            <LayerSel name="layer" />
+            <div className="flex gap-2 sm:contents">
+              <input id="block-min" name="min" type="number" inputMode="numeric" min={5} step={5} defaultValue={30} className="inp w-24" aria-label="Süre (dk)" />
+              <button className="btn-p flex-1 sm:flex-none">Ekle</button>
+            </div>
+            <DurChips target="block-min" />
           </form>
           {blocks.length === 0 ? <p className="text-sm text-mute">Blok yok. Süre ekle veya sabit çapaları uygula.</p> : (
             <ul>{blocks.map((b) => (
@@ -230,7 +265,7 @@ function Today({ date }: { date: string }) {
         </Section>
         <Section title="Park listesi">
           <form onSubmit={park} className="mb-4 flex flex-col gap-2 sm:flex-row">
-            <input id="park-input" name="t" className="inp sm:flex-1" placeholder="Aklına gelen yan iş (p), Enter ile park et" aria-label="Park edilecek iş" />
+            <input id="park-input" name="t" className="inp sm:flex-1" placeholder="Aklına gelen yan iş" aria-label="Park edilecek iş" enterKeyHint="done" />
             <button className="btn-p w-full sm:w-auto">Park et</button>
           </form>
           {parked.length === 0 ? <p className="text-sm text-mute">Park listesi boş. Odak sırasında aklına gelenleri buraya at.</p> : (
@@ -244,6 +279,9 @@ function Today({ date }: { date: string }) {
                 </div>
               </li>))}</ul>)}
         </Section>
+      </div>
+      <div className="order-3 lg:col-start-1">
+        <Shutdown day={day} tasks={real} blocks={blocks} date={date} />
       </div>
     </div>
   );
@@ -280,7 +318,7 @@ function Shutdown({ day, tasks, blocks, date }: { day: Day; tasks: Task[]; block
         <textarea className="inp w-full" rows={3} placeholder="Bugünden kısa not" aria-label="Kapanış notu" value={note} onChange={(e) => setNote(e.target.value)} />
         <p className="pt-1 text-sm">Yarının ilk 3 işi</p>
         {[1, 2, 3].map((i) => <input key={i} name={`t${i}`} className="inp w-full" placeholder={i === 1 ? "1. iş (yarının MIT adayı)" : `${i}. iş`} aria-label={`Yarının ${i}. işi`} />)}
-        <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4" name="roll" /> Bitmeyen görevleri yarına devret</label>
+        <label className="flex min-h-12 items-center gap-2 text-sm"><input type="checkbox" name="roll" /> Bitmeyen görevleri yarına devret</label>
         <button className="btn-p w-full sm:w-auto">Günü kapat ve yarına aktar</button>
         {msg && <p role="status" className="text-sm text-fg">{msg}</p>}
       </form>
@@ -338,8 +376,9 @@ function Settings({ date }: { date: string }) {
         <form onSubmit={addAnchor} className="mb-5 flex flex-col gap-2">
           <input name="title" className="inp w-full" placeholder="Örn. Antrenman" aria-label="Çapa başlığı" />
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-            <label className="flex min-h-11 items-center gap-2 text-sm">Süre <input name="dur" type="number" min={5} step={5} defaultValue={30} className="inp w-24" aria-label="Süre (dk)" /> dk</label>
+            <label className="flex min-h-12 items-center gap-2 text-sm">Süre <input id="anchor-min" name="dur" type="number" inputMode="numeric" min={5} step={5} defaultValue={30} className="inp w-24" aria-label="Süre (dk)" /> dk</label>
             <LayerSel name="layer" defaultValue="recovery" />
+            <DurChips target="anchor-min" />
           </div>
           <button className="btn-p w-full sm:w-auto">Çapa ekle</button>
         </form>

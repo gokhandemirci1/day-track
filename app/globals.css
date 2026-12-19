@@ -1,0 +1,22 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { @apply bg-cream; }
+  body { @apply min-h-screen bg-cream font-sans text-fg antialiased; }
+  :focus-visible { outline: 2px solid #222222; outline-offset: 2px; }
+  input, select, textarea, button { font: inherit; }
+}
+
+@layer components {
+  .card { @apply border border-line bg-paper p-4 sm:p-6; }
+  .inp { @apply min-h-11 w-full rounded-none border border-line bg-cream px-3 py-2 text-base text-fg placeholder:text-mute sm:w-auto sm:text-sm; }
+  .btn { @apply inline-flex min-h-11 items-center justify-center rounded-none border border-line bg-transparent px-3 py-2 text-sm text-fg hover:bg-wash; }
+  .btn-p { @apply inline-flex min-h-11 items-center justify-center rounded-none bg-deep px-4 py-2 text-sm font-medium text-white hover:opacity-90; }
+  .h2 { @apply mb-3 font-serif text-2xl font-normal; }
+  .row { @apply flex flex-col gap-2 border-b border-line py-3 text-sm sm:flex-row sm:flex-wrap sm:items-center; }
+  input[type="checkbox"] { @apply h-5 w-5 accent-deep; }
+}
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

@@ -16,16 +16,19 @@ export async function placeTask(date: string, title: string, layer: Layer, mins:
   if (kind === "mit") await db.days.update(date, { mitTaskId: t.id, updatedAt: Date.now() });
   return t;
 }
+export async function applyAnchor(date: string, anchor: Anchor) {
+  await ensureDay(date);
+  const have = await db.blocks.where("date").equals(date).toArray();
+  if (have.some((b) => b.isAnchor && b.title === anchor.title)) return false;
+  await db.blocks.add({ id: uid(), date, durationMinutes: anchor.durationMinutes, title: anchor.title, layer: anchor.layer, isAnchor: true, completed: false });
+  return true;
+}
 export async function applyAnchors(date: string) {
   await ensureDay(date);
-  const [list, have] = await Promise.all([db.anchors.filter((a) => a.active).toArray(), db.blocks.where("date").equals(date).toArray()]);
-  const added: Block[] = [];
-  for (const a of list) {
-    if (have.some((b) => b.isAnchor && b.title === a.title)) continue;
-    added.push({ id: uid(), date, durationMinutes: a.durationMinutes, title: a.title, layer: a.layer, isAnchor: true, completed: false });
-  }
-  await db.blocks.bulkAdd(added);
-  return added.length;
+  const list = await db.anchors.filter((a) => a.active).toArray();
+  let n = 0;
+  for (const a of list) if (await applyAnchor(date, a)) n++;
+  return n;
 }
 export async function exportJson() {
   const [days, tasks, blocks, anchors] = await Promise.all([db.days.toArray(), db.tasks.toArray(), db.blocks.toArray(), db.anchors.toArray()]);

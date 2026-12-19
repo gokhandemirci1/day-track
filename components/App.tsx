@@ -1,9 +1,9 @@
 "use client";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { db, type Block, type Day, type Kind, type Layer, type Status, type Task } from "@/lib/db";
+import { db, type Anchor, type Block, type Day, type Kind, type Layer, type Status, type Task } from "@/lib/db";
 import { KINDS, LAYERS, addDays, calcScore, dur, ensureDayCompat, plan, todayStr, uid, weekStart } from "@/lib/ui";
-import { applyAnchors, exportJson, importJson, loadDemo, placeTask, resetAll } from "@/lib/actions";
+import { applyAnchor, exportJson, importJson, loadDemo, placeTask, resetAll } from "@/lib/actions";
 import ErrorBoundary from "./ErrorBoundary";
 
 type View = "today" | "week" | "settings";
@@ -125,6 +125,7 @@ function Today({ date }: { date: string }) {
   const day = useLiveQuery(() => db.days.get(date), [date]);
   const tasks = useLiveQuery(() => db.tasks.where("date").equals(date).sortBy("order"), [date]) ?? [];
   const blocks = useLiveQuery(() => db.blocks.where("date").equals(date).toArray(), [date]) ?? [];
+  const anchors = useLiveQuery(() => db.anchors.toArray(), []) ?? [];
   const parked = useLiveQuery(() => db.tasks.where("kind").equals("parked").filter((t) => t.status !== "done").toArray(), []) ?? [];
   const [err, setErr] = useState("");
   useEffect(() => { ensureDayCompat(date); setErr(""); }, [date]);
@@ -150,6 +151,12 @@ function Today({ date }: { date: string }) {
     if (!(mins >= 5)) return setErr("Blok süresi en az 5 dk olmalı.");
     await db.blocks.add({ id: uid(), date, durationMinutes: Math.round(mins), title, layer: f.get("layer") as Layer, isAnchor: false, completed: false });
     setErr(""); form.reset();
+  }
+  async function addAnchorBlock(a: Anchor) {
+    if (!a.active) return setErr("Bu şablon pasif. Ayarlardan aktifleştir.");
+    const ok = await applyAnchor(date, a);
+    if (!ok) return setErr("Bu çapa bugünün iş bloklarında zaten var.");
+    setErr("");
   }
   async function park(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -234,7 +241,7 @@ function Today({ date }: { date: string }) {
         </Section>
       </div>
       <div className="order-2 space-y-4">
-        <Section title="İş blokları" right={<button className="btn w-full sm:w-auto" onClick={() => applyAnchors(date)}>Çapaları uygula</button>}>
+        <Section title="İş blokları">
           <form onSubmit={addBlock} className="mb-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
             <input id="new-block" name="title" className="inp sm:min-w-40 sm:flex-1" placeholder="İş adı" aria-label="Blok başlığı" enterKeyHint="done" />
             <LayerSel name="layer" />
@@ -244,7 +251,21 @@ function Today({ date }: { date: string }) {
             </div>
             <DurChips target="block-min" />
           </form>
-          {blocks.length === 0 ? <p className="text-sm text-mute">Blok yok. Süre ekle veya sabit çapaları uygula.</p> : (
+          <div className="mb-5">
+            <h3 className="mb-2 text-[11px] uppercase tracking-[0.16em] text-mute">Şablonlardan çapa ekle</h3>
+            {anchors.length === 0 ? <p className="text-sm text-mute">Şablon yok. Ayarlar’dan çapa şablonu ekle, sonra buradan seç.</p> : (
+              <ul className="space-y-2">{anchors.map((a) => {
+                const added = blocks.some((b) => b.isAnchor && b.title === a.title);
+                return (
+                  <li key={a.id}>
+                    <button type="button" className={`flex min-h-12 w-full items-center justify-between gap-3 border px-3 py-2 text-left text-sm ${added ? "border-line bg-wash text-mute" : "border-line hover:bg-wash"}`} disabled={added || !a.active} onClick={() => addAnchorBlock(a)}>
+                      <span className="min-w-0 break-words">{a.title}<span className="text-mute">, {a.durationMinutes} dk</span>{!a.active ? " · pasif" : ""}</span>
+                      <span className="shrink-0 text-xs">{added ? "Eklendi" : "Ekle"}</span>
+                    </button>
+                  </li>);
+              })}</ul>)}
+          </div>
+          {blocks.length === 0 ? <p className="text-sm text-mute">Blok yok. İş ekle veya şablon listesinden çapa seç.</p> : (
             <ul>{blocks.map((b) => (
               <li key={b.id} className={`row ${b.isAnchor ? "border-dashed" : ""}`}>
                 <div className="flex items-start gap-2">
@@ -261,7 +282,7 @@ function Today({ date }: { date: string }) {
                   <button className="btn px-2 text-xs" aria-label="Bloğu sil" onClick={() => db.blocks.delete(b.id)}>Sil</button>
                 </div>
               </li>))}</ul>)}
-          <p className="mt-3 text-xs leading-relaxed text-mute">Çapa blokları net kapasiteye dahil edilmez; kapasiteyi çapalardan sonra kalan süre olarak gir.</p>
+          <p className="mt-3 text-xs leading-relaxed text-mute">Şablondan eklenen çapalar iş bloklarında görünür ve net kapasiteye dahil edilmez.</p>
         </Section>
         <Section title="Park listesi">
           <form onSubmit={park} className="mb-4 flex flex-col gap-2 sm:flex-row">
